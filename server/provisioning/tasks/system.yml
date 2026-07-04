@@ -4,7 +4,9 @@
 
 - block:
   - name: Create Swap File
-    command: "dd if=/dev/zero of=/swapfile bs={{ swap_size }} count=4"
+    # bs=1M (not bs=NG) so dd's buffer stays ~1 MiB — a multi-GiB bs OOMs the very
+    # low-RAM hosts this swap exists to rescue (no swap is active yet at this point).
+    command: "dd if=/dev/zero of=/swapfile bs=1M count={{ swap_size_gb | int * 1024 }}"
 
   - name: Set Swap Permissions
     file: path=/swapfile mode=600 state=file
