@@ -78,28 +78,54 @@ cd server
 ```
 
 This pulls the six daemon Docker images, writes configs under the daemon data
-root, and starts host-network containers. It deliberately sets `txindex=1` and
-`prune=0`;
+root, imports the verified 25.2 bootstraps, and starts host-network containers.
+It deliberately sets `txindex=1` and `prune=0`. Bootstrap import is enabled by
+default because syncing these chains from genesis is slow, and the bootstrap
+import is what lets the daemons reach tip in time for the ElectrumX step. Add
+`--no-bootstrap` only if you deliberately want to sync from genesis.
 
-To build daemon images locally from source and import verified 25.2 bootstrap
-files before steady-state start:
+To instead build the daemon images locally from source (still importing the same
+verified 25.2 bootstrap files before steady-state start):
 
 ```bash
 cd server
-./deploy-daemons.sh --fresh --install-system-deps --build-images --bootstrap
+./deploy-daemons.sh --fresh --install-system-deps --build-images
 ```
 
 `--build-images` clones the coin daemon repositories and tags local runtime
-images as `local/<coin>:latest-local` by default. `--bootstrap` downloads the
-latest `*-bootstrap-<height>.dat.xz` files from `BOOTSTRAP_URL/BOOTSTRAP_SERIES`,
-verifies SHA256 sidecars, imports them one coin at a time with `-loadblock`, and
-then starts all daemons normally. The script waits for RPC, chain catch-up, and
-`txindex`. A 25.2 daemon must expose `getindexinfo` and report
-`txindex.synced=true`.
+images as `local/<coin>:latest-local` by default. The default bootstrap path
+downloads the latest `*-bootstrap-<height>.dat.xz` files from
+`BOOTSTRAP_URL/BOOTSTRAP_SERIES`, verifies SHA256 sidecars, imports them one
+coin at a time with `-loadblock`, and then starts all daemons normally. The
+script waits for RPC, chain catch-up, and `txindex`. A 25.2 daemon must expose
+`getindexinfo` and report `txindex.synced=true`.
 
 If you intentionally want the daemons to keep catching up in the background, add
 `--no-wait-sync`. For normal mainnet deployment, leave the default wait enabled.
 You can adjust the per-coin sync wait with `--sync-timeout <seconds>`.
+
+### Host memory, swap, and readiness wait
+
+ElectrumX's initial history build/compaction is memory-hungry and will OOM-kill on
+a modest-RAM host without generous swap. `--install-system-deps` provisions a **16G
+swapfile and `vm.swappiness=10`** for this reason (idempotent; skips if enough swap
+already exists). Override with `SWAP_SIZE_GB=<gib>` / `SWAPPINESS=<n>`, or provision
+the equivalent by hand if you skip `--install-system-deps`.
+
+Because that first load can take hours on the larger chains, the ElectrumX readiness
+step now **waits until each service is synced to tip** — it polls the admin `getinfo`
+and finishes a coin once its Electrum port answers `server.version`, rather than
+counting down a fixed clock (the old fixed 1800s could time out mid-sync). `WAIT_READY`
+(default 3600s) is only the **liveness stall guard**: how long a coin's admin RPC may be
+unresponsive or its daemon disconnected before failing — a healthy but slow sync waits
+as long as it needs. Raise it for flaky daemons with `WAIT_READY=<seconds> ./deploy.sh ...`.
+
+First-time ElectrumX deploys start services in small batches by default:
+`ELECTRUMX_START_BATCH_SIZE=1`. This is slower, but keeps the six coin daemons
+responsive while fresh ElectrumX databases are built. Large hosts can raise the
+batch size after testing. The generated services also set `CACHE_MB` from
+`ELECTRUMX_CACHE_MB` (default `800`) so initial indexing does not consume the
+memory needed by the daemons.
 
 After the daemon step completes, deploy ElectrumX:
 
@@ -123,8 +149,23 @@ catches up (roughly minutes to hours per coin depending on chain size;
 worst case for ELT is a few hours). Chain data, txindex, and coinstatsindex
 are untouched.
 
-The disk cost is small: roughly 500 MB – 1 GB per coin, so a 6-coin host
-gains ~3–6 GB in `~/.<coin>/indexes/blockfilter/`.
+**SPV wallet requirements** — the full set of settings needed on the daemon
+side to serve BIP 157/158 to an SPV wallet is:
+
+```ini
+listen=1              # accept inbound P2P (required for the wallet to reach us)
+blockfilterindex=1    # build + store the basic block filter index
+peerblockfilters=1    # advertise the capability and serve filters to peers
+```
+
+`listen=1` is already in the base template written by `deploy-daemons.sh`,
+so `--enable-blockfilters` is the only extra flag needed on a fresh
+deploy. On the p2p side, remember to open the coin's P2P port in your
+firewall (`--open-firewall` handles this too).
+
+The disk cost is small: measured 300-940 MB per coin on the production
+fleet, roughly 2.9 GB total for the six-coin set in
+`~/.<coin>/indexes/blockfilter/`.
 
 ### Rolling out on already-deployed hosts
 
@@ -262,8 +303,8 @@ server/deploy-electrumx.py \
   --report-host electrum1.blakestream.io
 ```
 
-Build the image first, generate compose, start services, and wait until each
-Electrum TCP service answers `server.version`:
+Build the image first, generate compose, and start services. After `--start`,
+the script waits until each Electrum TCP service answers `server.version`:
 
 ```bash
 server/deploy-electrumx.py \
@@ -271,8 +312,7 @@ server/deploy-electrumx.py \
   --deploy-dir electrumx-blakestream \
   --report-host electrum1.blakestream.io \
   --ssl on \
-  --start \
-  --wait-ready 1800
+  --start
 ```
 
 For local tests where production ports must not be touched, offset the ElectrumX
@@ -284,8 +324,7 @@ server/deploy-electrumx.py \
   --report-host electrum1.blakestream.io \
   --ssl off \
   --port-offset 12000 \
-  --start \
-  --wait-ready 300
+  --start
 ```
 
 The generated compose uses `network_mode: host` by default. This is deliberate:
@@ -395,6 +434,9 @@ wrapper picks it up from `$PWD`, `${DEPLOY_DIR}`, or this directory.
 | `IMAGE_TAG`                       | `sidgrip/electrumx-blakestream:25.2`   | Override only when pinning a fork or a non-default tag.       |
 | `BUILD_LOCAL`                     | `0`                                    | `1` builds locally instead of pulling.                        |
 | `ELECTRUMX_DEFAULT_FEE_BTC_KVB`   | `0.00002`                              | Fee fallback — see next section.                              |
+| `ELECTRUMX_CACHE_MB`              | `800`                                  | Per-service ElectrumX cache size passed as `CACHE_MB`.        |
+| `ELECTRUMX_START_BATCH_SIZE`      | `1`                                    | Fresh deploy starts and waits this many services at a time.   |
+| `WAIT_READY`                      | `3600`                                 | Liveness stall guard while waiting for services to sync.      |
 | `ELECTRUMX_UID` / `ELECTRUMX_GID` | `0` / `0`                              | TLS key owner for the stock root-running image.                |
 | `CERT_DIR`                        | `/etc/letsencrypt/live/${REPORT_HOST}` | Source for `fullchain.pem` + `privkey.pem`.                   |
 | `DAEMON_URL_<COIN>`               | _auto-discover_                        | Set per-coin only when discovery cannot find a daemon.        |

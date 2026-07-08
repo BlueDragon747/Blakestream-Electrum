@@ -348,10 +348,19 @@ process_coin() {
 # Polls the running daemon's `getindexinfo` until basicblockfilter.synced is
 # true or POLL_TIMEOUT elapses. Also tolerates the RPC being briefly
 # unavailable while the daemon is coming up.
+#
+# The `-datadir` gymnastics: the daemon's mount lands the host's
+# /root/.<coin>/ inside the container at /home/blakestream/.<coin>/, and the
+# daemon is launched with -datadir pointing there. `docker exec` runs the
+# CLI as the container's default user (`wallet` on our images), whose HOME
+# defaults to /home/wallet/.<coin>/ — which doesn't exist and has no conf,
+# so the CLI can't discover RPC creds. Passing -datadir explicitly points
+# the CLI at the same conf the daemon reads.
 verify_index_synced() {
   local host="$1" container="$2" cli="$3" coin="$4"
   local deadline=$(( SECONDS + POLL_TIMEOUT ))
   local last_height=0
+  local cli_datadir="/home/blakestream/${DATADIR_NAME[${coin}]}"
 
   hlog "${host}" "${coin}: waiting for basicblockfilter.synced=true (timeout ${POLL_TIMEOUT}s)"
   while [[ "${SECONDS}" -lt "${deadline}" ]]; do
@@ -359,7 +368,7 @@ verify_index_synced() {
     # Redirect stderr — during a fresh index build, getindexinfo may return
     # "index not ready" etc. We want to poll through those, not treat them
     # as fatal.
-    info="$(ssh_run "${host}" "docker exec '${container}' ${cli} getindexinfo 2>/dev/null || true")"
+    info="$(ssh_run "${host}" "docker exec '${container}' ${cli} -datadir='${cli_datadir}' getindexinfo 2>/dev/null || true")"
     if [[ -z "${info}" ]]; then
       sleep "${POLL_INTERVAL}"
       continue

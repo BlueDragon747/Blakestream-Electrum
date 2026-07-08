@@ -33,7 +33,8 @@ makejob: 2
 
 dashboard_password: vagrant
 
-swap_size: 3G
+# GiB of swap for the ElectrumX host — its history compaction needs generous swap.
+swap_size_gb: 16
 
 system_packages:
   - liblz4-dev

@@ -21,7 +21,7 @@ OPEN_FIREWALL=0
 WAIT_RPC=180
 WAIT_SYNC=1
 BUILD_IMAGES=0
-USE_BOOTSTRAP=0
+USE_BOOTSTRAP=1
 ENABLE_BLOCKFILTERS=0
 DAEMON_DATA_ROOT="${DAEMON_DATA_ROOT:-/root}"
 CONTAINER_PREFIX="${DAEMON_CONTAINER_PREFIX:-electrum-daemon}"
@@ -38,6 +38,10 @@ BOOTSTRAP_IMPORT_SLEEP_S="${BOOTSTRAP_IMPORT_SLEEP_S:-60}"
 DAEMON_SYNC_TIMEOUT_S="${DAEMON_SYNC_TIMEOUT_S:-7200}"
 DAEMON_SYNC_POLL_SLEEP_S="${DAEMON_SYNC_POLL_SLEEP_S:-30}"
 DAEMON_SYNC_TIP_LAG="${DAEMON_SYNC_TIP_LAG:-2}"
+# ElectrumX history compaction is memory-hungry; --install-system-deps provisions a
+# generous swapfile + low swappiness so a fresh sync doesn't get OOM-killed.
+SWAP_SIZE_GB="${SWAP_SIZE_GB:-16}"
+SWAPPINESS="${SWAPPINESS:-10}"
 
 COINS=(blc bbtc elt lit pho umo)
 
@@ -148,6 +152,8 @@ Options:
                        starting containers. Defaults to local/<coin>:latest-local.
   --bootstrap           Download verified 25.2 bootstraps, import them one coin
                        at a time with -loadblock, then restart steady-state.
+                       This is the default; the flag is accepted for clarity.
+  --no-bootstrap        Deliberately skip bootstrap import and sync from peers.
   --open-firewall       Open daemon P2P ports in ufw. RPC stays loopback-only.
   --enable-blockfilters Add blockfilterindex=1 + peerblockfilters=1 to each
                        daemon config so the fleet serves BIP 157/158 compact
@@ -209,6 +215,7 @@ while [[ $# -gt 0 ]]; do
     --install-system-deps) INSTALL_SYSTEM_DEPS=1 ;;
     --build-images) BUILD_IMAGES=1 ;;
     --bootstrap) USE_BOOTSTRAP=1 ;;
+    --no-bootstrap) USE_BOOTSTRAP=0 ;;
     --open-firewall) OPEN_FIREWALL=1 ;;
     --enable-blockfilters) ENABLE_BLOCKFILTERS=1 ;;
     --wait-rpc)
@@ -268,6 +275,48 @@ image_for() {
   printf '%s/%s:%s' "${DOCKER_ORG}" "${IMAGE_NAME[$coin]}" "${IMAGE_TAG}"
 }
 
+ensure_swap() {
+  # A generous swapfile + low swappiness keeps ElectrumX's initial history compaction
+  # from OOM-killing on modest-RAM hosts. Idempotent and safe: skips when total swap
+  # already meets the target, never clobbers an active /swapfile, and cleans up a
+  # partial file if creation fails (so a retry can't be poisoned into skipping).
+  [[ "${SWAP_SIZE_GB}" =~ ^[0-9]+$ ]] || die "SWAP_SIZE_GB must be an integer number of GiB (got '${SWAP_SIZE_GB}')"
+  local target_kib cur_kib
+  target_kib=$(( SWAP_SIZE_GB * 1024 * 1024 ))
+  cur_kib="$(awk '/^SwapTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)"
+
+  create_swapfile() {
+    local path="$1" size_gb="$2"
+    log "creating ${size_gb}G ${path} (ElectrumX compaction needs generous swap)"
+    run rm -f "${path}"
+    if ! { run dd if=/dev/zero of="${path}" bs=1M count=$(( size_gb * 1024 )) status=none \
+           && run chmod 600 "${path}" && run mkswap "${path}" && run swapon "${path}"; }; then
+      run rm -f "${path}"
+      die "failed to create/activate ${size_gb}G ${path} — free disk or lower SWAP_SIZE_GB, then re-run"
+    fi
+    run bash -c "grep -qE '^${path}[[:space:]]' /etc/fstab || echo '${path} none swap sw 0 0' >> /etc/fstab"
+  }
+
+  if [[ "${cur_kib:-0}" -ge "${target_kib}" ]]; then
+    log "swap already >= ${SWAP_SIZE_GB}G (have $(( ${cur_kib:-0} / 1048576 ))G) — leaving it"
+  elif grep -qE '^/swapfile[[:space:]]' /proc/swaps 2>/dev/null; then
+    # /swapfile is live but the host is still under target. Keep it intact and
+    # add a supplemental file for the missing GiB.
+    local extra_gib
+    extra_gib=$(( (target_kib - cur_kib + 1048576 - 1) / 1048576 ))
+    create_swapfile /swapfile-electrumx "${extra_gib}"
+  else
+    # No swapfile, or a stale/partial inactive one from an earlier failed run: (re)create.
+    # dd (not fallocate) so the file is a plain extent — fallocate'd files are rejected by
+    # swapon on btrfs/CoW filesystems. bs=1M keeps the dd buffer ~1 MiB on low-RAM hosts.
+    create_swapfile /swapfile "${SWAP_SIZE_GB}"
+  fi
+  # Persist + apply the VM tuning (cheap, so always reassert to the target values).
+  run bash -c "printf 'vm.swappiness=%s\nvm.vfs_cache_pressure=50\n' '${SWAPPINESS}' > /etc/sysctl.d/99-electrumx-swap.conf"
+  run sysctl -w "vm.swappiness=${SWAPPINESS}"
+  run sysctl -w vm.vfs_cache_pressure=50
+}
+
 install_system_deps() {
   log "installing system dependencies"
   export DEBIAN_FRONTEND=noninteractive
@@ -276,6 +325,7 @@ install_system_deps() {
     ca-certificates curl git jq openssl rsync ufw wget xz-utils \
     docker.io docker-compose-v2
   run systemctl enable --now docker
+  ensure_swap
 }
 
 random_hex() {
@@ -313,6 +363,7 @@ rpcport=${RPC_PORT[$coin]}
 port=${P2P_PORT[$coin]}
 dbcache=1024
 maxmempool=100
+maxconnections=256
 fallbackfee=0.0001
 EOF
     # --enable-blockfilters extends the template with BIP 157/158 support so

@@ -41,6 +41,13 @@ ELECTRUMX_UID_DEFAULT="0"
 ELECTRUMX_GID_DEFAULT="0"
 FEE_FALLBACK_DEFAULT="0.00002"
 PORT_OFFSET_DEFAULT="0"
+# The readiness step waits until each ElectrumX service is SYNCED TO TIP and serving
+# (deploy-electrumx.py polls the admin getinfo), not on a fixed timer. WAIT_READY is
+# only the liveness stall guard: seconds a coin's admin RPC may be unresponsive / its
+# daemon disconnected before failing. Override with WAIT_READY=<seconds>.
+WAIT_READY_DEFAULT="3600"
+ELECTRUMX_CACHE_MB_DEFAULT="800"
+ELECTRUMX_START_BATCH_SIZE_DEFAULT="1"
 
 # --------------------------------------------------------------------------- #
 # CLI flags + usage
@@ -101,6 +108,12 @@ Environment (also settable via .env):
   ELECTRUMX_GID         Container user for copied TLS key ownership. The stock
                         25.2 image runs as root; set these only for a non-root
                         patched image.
+  ELECTRUMX_CACHE_MB    ElectrumX CACHE_MB passed to each generated service.
+                        Default: 800.
+  ELECTRUMX_START_BATCH_SIZE
+                        Fresh deploy service batch size when waiting for sync.
+                        Default: 1, so first-time indexing starts one coin at a
+                        time instead of starving small VPS hosts.
   PORT_OFFSET           Same as --port-offset.
   OPEN_FIREWALL         1 = open generated public Electrum ports in ufw.
   CERT_DIR              Source Let's Encrypt cert dir. Default:
@@ -207,7 +220,10 @@ load_env_file
 : "${ELECTRUMX_UID:=${ELECTRUMX_UID_DEFAULT}}"
 : "${ELECTRUMX_GID:=${ELECTRUMX_GID_DEFAULT}}"
 : "${ELECTRUMX_DEFAULT_FEE_BTC_KVB:=${FEE_FALLBACK_DEFAULT}}"
+: "${ELECTRUMX_CACHE_MB:=${ELECTRUMX_CACHE_MB_DEFAULT}}"
+: "${ELECTRUMX_START_BATCH_SIZE:=${ELECTRUMX_START_BATCH_SIZE_DEFAULT}}"
 : "${PORT_OFFSET:=${PORT_OFFSET_DEFAULT}}"
+: "${WAIT_READY:=${WAIT_READY_DEFAULT}}"
 : "${OPEN_FIREWALL:=${OPEN_FIREWALL}}"
 : "${REPORT_HOST:=}"
 : "${CERT_DIR:=}"
@@ -524,6 +540,7 @@ generate_compose() {
     --deploy-dir "${DEPLOY_DIR}"
     --report-host "${REPORT_HOST}"
     --fee-fallback "${ELECTRUMX_DEFAULT_FEE_BTC_KVB}"
+    --cache-mb "${ELECTRUMX_CACHE_MB}"
     --port-offset "${PORT_OFFSET}"
   )
   if [[ -f "${DEPLOY_DIR}/ssl/fullchain.pem" && -f "${DEPLOY_DIR}/ssl/privkey.pem" ]] \
@@ -535,7 +552,7 @@ generate_compose() {
   if [[ "${DRY_RUN}" -eq 1 ]]; then
     py_args+=( --dry-run )
   else
-    py_args+=( --start --wait-ready 1800 )
+    py_args+=( --start --start-batch-size "${ELECTRUMX_START_BATCH_SIZE}" )
   fi
   log "delegating compose generation to deploy-electrumx.py"
   printf '+'
@@ -551,8 +568,10 @@ wait_for_services() {
     --deploy-dir "${DEPLOY_DIR}"
     --report-host "${REPORT_HOST}"
     --fee-fallback "${ELECTRUMX_DEFAULT_FEE_BTC_KVB}"
+    --cache-mb "${ELECTRUMX_CACHE_MB}"
     --port-offset "${PORT_OFFSET}"
-    --wait-ready 1800
+    --start
+    --start-batch-size 0
   )
   if [[ -f "${DEPLOY_DIR}/ssl/fullchain.pem" && -f "${DEPLOY_DIR}/ssl/privkey.pem" ]] \
      || [[ -n "${CERT_DIR}" && -f "${CERT_DIR}/fullchain.pem" && -f "${CERT_DIR}/privkey.pem" ]]; then
