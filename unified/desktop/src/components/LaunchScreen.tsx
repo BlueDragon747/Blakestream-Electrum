@@ -219,7 +219,7 @@ export default function LaunchScreen({ failed }: { failed: boolean }) {
         </div>
       )}
       <div className="setup-card">
-        <h1 className="setup-title">BLAKESTREAM WALLET</h1>
+        <h1 className="setup-title">BLAKESTREAM ELECTRUM WALLET</h1>
         {failed ? (
           <>
             <h2 className="setup-h2">Can&rsquo;t reach the wallet backend</h2>

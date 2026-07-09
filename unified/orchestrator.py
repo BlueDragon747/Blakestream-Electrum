@@ -601,11 +601,13 @@ class Orchestrator:
         with self._dex_integration_lock:
             self._dex_integration["allow_local_dex"] = bool(allow_local_dex)
             if not self._dex_integration["allow_local_dex"]:
+                self._dex_integration["start_local_dex_on_startup"] = False
                 self._rotate_dex_session_token_locked()
                 self._dex_last_seen_monotonic = None
                 self._dex_last_seen_unix = None
                 self._dex_active_id = None
                 self._dex_pending_pair = None
+                self._save_dex_integration()
             else:
                 should_announce = bool(self._dex_integration.get("start_local_dex_on_startup"))
             after = self._dex_integration_snapshot_locked()
@@ -698,7 +700,7 @@ class Orchestrator:
         url = f"http://127.0.0.1:{int(status['port'])}{status['path']}"
         payload = json.dumps({
             "wallet_ready_port": int(getattr(self, "api_port", 57100) or 57100),
-            "wallet_version": "Blakestream Wallet",
+            "wallet_version": "Blakestream Electrum Wallet",
             "auto_start": True,
             "announce_token": status["announce_token"],
         }).encode("utf-8")
@@ -2798,7 +2800,7 @@ class Orchestrator:
             key, conf = selected_pending[0]
             raise RuntimeError(
                 f"Selected coin {key} has {conf} confirmation{'' if conf == 1 else 's'}; "
-                f"Blakestream Wallet sends after {MIN_SEND_CONFIRMATIONS} confirmations."
+                f"Blakestream Electrum Wallet sends after {MIN_SEND_CONFIRMATIONS} confirmations."
             )
         if not eligible:
             raise RuntimeError(

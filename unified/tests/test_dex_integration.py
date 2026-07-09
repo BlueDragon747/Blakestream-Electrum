@@ -169,6 +169,20 @@ def test_dex_startup_preference_is_persistent_and_owner_only(tmp_path):
                 "approved_at": None,
             }
 
+        disabled_integration = orch.set_dex_integration(False)
+        assert disabled_integration["allow_local_dex"] is False
+        assert disabled_integration["start_local_dex_on_startup"] is False
+        with open(path, encoding="utf-8") as f:
+            assert json.load(f)["start_local_dex_on_startup"] is False
+
+        reloaded = make_orchestrator(tmp_path)
+        try:
+            assert reloaded.dex_integration_settings()["allow_local_dex"] is False
+            assert reloaded.dex_integration_settings()["start_local_dex_on_startup"] is False
+        finally:
+            reloaded.stop_all()
+
+        orch.set_dex_start_on_startup(True)
         disabled = orch.set_dex_start_on_startup(False)
         assert disabled["allow_local_dex"] is True
         assert disabled["start_local_dex_on_startup"] is False
@@ -401,7 +415,7 @@ def test_dex_announce_uses_owner_only_status_file_and_minimal_payload(tmp_path, 
         assert received["path"] == "/integrations/electrum/announce"
         assert received["body"] == {
             "wallet_ready_port": 57100,
-            "wallet_version": "Blakestream Wallet",
+            "wallet_version": "Blakestream Electrum Wallet",
             "auto_start": True,
             "announce_token": "x" * 40,
         }

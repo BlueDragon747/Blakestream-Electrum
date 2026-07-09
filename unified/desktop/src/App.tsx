@@ -64,19 +64,9 @@ export default function App() {
   return (
     <div className="app-shell">
       <aside className="rail">
-        <div
-          style={{
-            padding: '16px 16px 10px',
-            borderBottom: '1px solid rgba(255,255,255,0.06)',
-            fontSize: 15,
-            fontWeight: 700,
-            letterSpacing: 1,
-            lineHeight: 1.4,
-          }}
-        >
-          BLAKESTREAM
-          <br />
-          WALLET
+        <div className="rail-brand">
+          <span>BLAKESTREAM</span>
+          <span>ELECTRUM WALLET</span>
         </div>
         <CoinSidebar />
         <PortfolioDonut />

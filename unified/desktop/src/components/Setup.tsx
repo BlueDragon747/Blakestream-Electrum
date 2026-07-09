@@ -86,7 +86,7 @@ export default function Setup() {
       await restoreWalletBackup(password, backupPath)
       setRestoreDone(true)
       const relaunched = await relaunchApp()
-      if (!relaunched) setError('Backup restored. Close and reopen Blakestream Wallet to load it.')
+      if (!relaunched) setError('Backup restored. Close and reopen Blakestream Electrum Wallet to load it.')
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
       setEnrolling(false)
@@ -99,7 +99,7 @@ export default function Setup() {
     return (
       <div className="setup-shell">
         <div className="setup-card">
-          <h1 className="setup-title">BLAKESTREAM WALLET</h1>
+          <h1 className="setup-title">BLAKESTREAM ELECTRUM WALLET</h1>
           <h2 className="setup-h2">Back up your recovery phrase</h2>
           <p className="setup-muted">
             Write these words down in order and keep them safe — they restore all six coins,
@@ -126,7 +126,7 @@ export default function Setup() {
     return (
       <div className="setup-shell">
         <div className="setup-card">
-          <h1 className="setup-title">BLAKESTREAM WALLET</h1>
+          <h1 className="setup-title">BLAKESTREAM ELECTRUM WALLET</h1>
           <h2 className="setup-h2">Opening your wallet…</h2>
           <p className="setup-muted">One moment.</p>
         </div>
@@ -137,7 +137,7 @@ export default function Setup() {
   return (
     <div className="setup-shell">
       <div className="setup-card">
-        <h1 className="setup-title">BLAKESTREAM WALLET</h1>
+        <h1 className="setup-title">BLAKESTREAM ELECTRUM WALLET</h1>
         <div className="setup-tabs">
           <button className={mode === 'create' ? 'active' : ''} onClick={() => setMode('create')}>
             Create new wallet
@@ -158,7 +158,7 @@ export default function Setup() {
         {mode === 'backup' && (
           <div className="setup-backup-box">
             <p>
-              Restore a full Blakestream Wallet backup, including the encrypted vault, per-coin wallet files,
+              Restore a full Blakestream Electrum Wallet backup, including the encrypted vault, per-coin wallet files,
               contacts, settings, and Lightning channel state saved in those wallet files.
             </p>
             <p>

@@ -250,7 +250,7 @@ function createWindow() {
     minWidth: 960,
     minHeight: 640,
     backgroundColor: '#1a1d21',
-    title: 'Blakestream Wallet',
+    title: 'Blakestream Electrum Wallet',
     icon: ICON_PATH,
     autoHideMenuBar: true,
     webPreferences: {
@@ -313,10 +313,10 @@ function createTray() {
     // Linux tray hosts (AppIndicator) expect a small icon; downscale so it isn't clipped/oversized.
     if (process.platform === 'linux') img = img.resize({ width: 22, height: 22 })
     tray = new Tray(img)
-    tray.setToolTip('Blakestream Wallet')
+    tray.setToolTip('Blakestream Electrum Wallet')
     tray.setContextMenu(
       Menu.buildFromTemplate([
-        { label: 'Show Blakestream Wallet', click: showMainWindow },
+        { label: 'Show Blakestream Electrum Wallet', click: showMainWindow },
         { type: 'separator' },
         { label: 'Quit', click: () => app.quit() },
       ]),
