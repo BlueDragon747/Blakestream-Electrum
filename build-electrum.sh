@@ -163,6 +163,19 @@ for target in "${TARGETS[@]}"; do
     fi
 done
 
+# Validate host requirements for explicitly-chosen targets too, so a docker-less or
+# non-x86_64 host fails up front with a clear message instead of deep in a sub-build.
+if [ "$(uname -s 2>/dev/null || printf unknown)" = "Linux" ] && [ "$DRY_RUN" -eq 0 ]; then
+    for target in "${TARGETS[@]}"; do
+        case "$target" in
+            linux|windows)
+                have_docker || die "docker is required for --$target builds on Linux; install Docker or use --wheel"
+                is_amd64 || echo "warning: non-x86_64 host ($(uname -m 2>/dev/null)); the amd64 builder images need qemu/binfmt to run here" >&2
+                ;;
+        esac
+    done
+fi
+
 run_cmd() {
     printf '+'
     printf ' %q' "$@"
@@ -239,10 +252,18 @@ run_single_build_logged() {
     local log="$log_dir/$coin.log"
     mkdir -p "$log_dir"
     echo "  started: $coin / $target (log: $log)"
+    # Capture the subshell status WITHOUT a condition context: `( ... ) || rc=$?`
+    # would disable errexit inside the subshell (a failed step would fall through to
+    # write_sha256sums and report ok), and a bare `$?` after the subshell never runs
+    # under inherited set -e. set +e around an explicit `set -e` subshell keeps both.
+    local rc
+    set +e
     (
+        set -e
         run_single_build "$coin" "$target" "$single_target" "$out_kind"
     ) >"$log" 2>&1
-    local rc=$?
+    rc=$?
+    set -e
     if [ "$rc" -eq 0 ]; then
         echo "  ok: $coin / $target"
     else
@@ -302,11 +323,14 @@ run_single_builds_for_target() {
     return "$rc"
 }
 
+# A failed parallel batch must not abort the remaining targets or the summary
+# (which tells the user exactly what did/didn't build); aggregate and exit nonzero.
+OVERALL_RC=0
 for target in "${TARGETS[@]}"; do
     single_target="$(target_for_single "$target")"
     if [ "$COIN_COUNT" -gt 0 ]; then
         out_kind="$(output_kind_for_target "$target")"
-        run_single_builds_for_target "$target" "$single_target" "$out_kind"
+        run_single_builds_for_target "$target" "$single_target" "$out_kind" || OVERALL_RC=1
     fi
 
     if [ "$BUILD_MULTI" -eq 1 ]; then
@@ -331,4 +355,8 @@ else
 fi
 
 echo
+if [ "$OVERALL_RC" -ne 0 ]; then
+    echo "== done, WITH FAILURES (see FAILED lines above) =="
+    exit "$OVERALL_RC"
+fi
 echo "== done =="

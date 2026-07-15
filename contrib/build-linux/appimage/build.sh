@@ -6,6 +6,12 @@
 
 set -e
 
+# GNU coreutils (readlink -e, stat -c) + the amd64 builder image: Linux hosts only.
+if [ "$(uname -s 2>/dev/null)" != "Linux" ] ; then
+    echo "the AppImage build must run on a Linux Docker host" >&2
+    exit 1
+fi
+
 PROJECT_ROOT="$(dirname "$(readlink -e "$0")")/../../.."
 PROJECT_ROOT_OR_FRESHCLONE_ROOT="$PROJECT_ROOT"
 CONTRIB="$PROJECT_ROOT/contrib"

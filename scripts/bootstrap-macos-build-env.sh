@@ -48,6 +48,9 @@ require_host_cmd shasum
 require_host_cmd xcodebuild
 require_host_cmd hdiutil
 
+# Homebrew isn't on PATH in non-login shells; add its standard prefixes first.
+prepend_path_if_dir /opt/homebrew/bin
+prepend_path_if_dir /usr/local/bin
 if ! command -v brew >/dev/null 2>&1; then
     macos_die "Homebrew is required for native macOS build tools. Install Homebrew once, then rerun the build."
 fi
@@ -121,7 +124,14 @@ ensure_local_node() {
         if [ ! -f "$sums" ]; then
             curl -fL "https://nodejs.org/dist/v$MACOS_NODE_VERSION/SHASUMS256.txt" -o "$sums"
         fi
-        ( cd "$MACOS_CACHE_DIR" && grep " $node_name.tar.gz\$" "$(basename "$sums")" | shasum -a 256 -c - )
+        # Self-heal a truncated/corrupt cached tarball: re-download once before failing,
+        # otherwise every later build re-fails the checksum against the same bad file.
+        if ! ( cd "$MACOS_CACHE_DIR" && grep " $node_name.tar.gz\$" "$(basename "$sums")" | shasum -a 256 -c - ); then
+            echo "cached Node tarball failed its checksum; re-downloading once" >&2
+            rm -f "$tarball"
+            curl -fL "https://nodejs.org/dist/v$MACOS_NODE_VERSION/$node_name.tar.gz" -o "$tarball"
+            ( cd "$MACOS_CACHE_DIR" && grep " $node_name.tar.gz\$" "$(basename "$sums")" | shasum -a 256 -c - )
+        fi
         rm -rf "$node_dir"
         tar -xzf "$tarball" -C "$MACOS_TOOLS_DIR"
     fi

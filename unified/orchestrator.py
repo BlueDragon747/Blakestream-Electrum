@@ -185,6 +185,11 @@ class Orchestrator:
         self.oracle = oracle  # optional unified.prices.PriceOracle (duck-typed)
         self.datadirs_root = datadirs_root
         self.api_port = 57100
+        # QA-only chain selector: ELECTRUM_CHAIN=testnet|regtest runs every coin daemon on that
+        # chain (flag on each daemon invocation, chain-subdir wallet paths, per-net derivation).
+        # Unset/mainnet leaves production behavior untouched.
+        chain = (os.environ.get("ELECTRUM_CHAIN") or "mainnet").strip().lower()
+        self.chain = chain if chain in ("mainnet", "testnet", "regtest") else "mainnet"
         self._loaded: set = set()  # coins whose wallet is loaded in its daemon this session
         # Live unlock progress, updated by provision_all (POST thread) and read by the
         # /setup/progress GET (another thread) — guarded by a lock for clean reads.
@@ -831,7 +836,7 @@ class Orchestrator:
             coins[ticker] = {
                 "ticker": ticker,
                 "coin_name": coin.get("coin_name"),
-                "config_path": os.path.join(d.datadir, "config"),
+                "config_path": os.path.join(self._chain_dir(d), "config"),
                 "data_dir": d.datadir,
                 "rpc_host": "127.0.0.1",
                 "rpc_port": d.rpc_port,
@@ -1133,6 +1138,8 @@ class Orchestrator:
     def _run(self, d: CoinDaemon, *args, online: bool = True,
              stdin: Optional[str] = None, timeout: int = 60) -> subprocess.CompletedProcess:
         cmd = list(d.cmd)
+        if self.chain != "mainnet":
+            cmd.append(f"--{self.chain}")
         if not online:
             cmd.append("--offline")
         cmd += [str(a) for a in args]
@@ -1153,7 +1160,7 @@ class Orchestrator:
         # (~1-2s), so 6 coins x ~6 keys added tens of seconds to startup. The
         # daemon isn't running yet here, so a direct merge-write is safe and fast.
         d = self.daemons[ticker]
-        os.makedirs(d.datadir, exist_ok=True)
+        os.makedirs(self._chain_dir(d), exist_ok=True)
         # Owner-only datadir: it holds the daemon's rpcpassword (config) and the
         # plaintext wallet. 0700 stops another local user from reading the
         # rpcpassword and driving payto/broadcast directly (bypassing the API token).
@@ -1161,7 +1168,7 @@ class Orchestrator:
             os.chmod(d.datadir, 0o700)
         except OSError:
             pass
-        cfg_path = os.path.join(d.datadir, "config")
+        cfg_path = os.path.join(self._chain_dir(d), "config")
         cfg = {}
         if os.path.exists(cfg_path):
             try:
@@ -1249,8 +1256,7 @@ class Orchestrator:
         os.replace(tmp, cfg_path)
 
     def is_provisioned(self, ticker: str) -> bool:
-        d = self.daemons[ticker]
-        return os.path.exists(os.path.join(d.datadir, "wallets", "default_wallet"))
+        return os.path.exists(self._wallet_path(ticker))
 
     # ---- at-rest encryption: session keys + password-in-body daemon RPC ------------------
     def set_session_keys(self, wallet_pws: Dict[str, str], contacts_key: Optional[bytes]) -> None:
@@ -1275,8 +1281,13 @@ class Orchestrator:
     def _wallet_pw(self, ticker: str) -> Optional[str]:
         return self._wallet_pws.get(ticker)
 
+    def _chain_dir(self, d: "CoinDaemon") -> str:
+        """Root of the daemon's chain-scoped files (config, daemon lockfile, wallets):
+        the datadir itself on mainnet, ``<datadir>/<chain>`` on testnet/regtest."""
+        return d.datadir if self.chain == "mainnet" else os.path.join(d.datadir, self.chain)
+
     def _wallet_path(self, ticker: str) -> str:
-        return os.path.join(self.daemons[ticker].datadir, "wallets", "default_wallet")
+        return os.path.join(self._chain_dir(self.daemons[ticker]), "wallets", "default_wallet")
 
     def _wallet_is_encrypted(self, ticker: str) -> bool:
         """True iff the on-disk wallet file is BIE1-encrypted (reads the magic; no daemon needed)."""
@@ -1372,7 +1383,7 @@ class Orchestrator:
             return
         d = self.daemons[ticker]
         zprv = provisioning.derive_account_xprv(
-            mnemonic, passphrase, ticker=ticker, coins=self.coins)
+            mnemonic, passphrase, ticker=ticker, net=self.chain, coins=self.coins)
         wpw = self._wallet_pw(ticker)
         if wpw and online:
             self._drpc(ticker, "restore",
@@ -1628,7 +1639,7 @@ class Orchestrator:
             # A crash or SIGKILL leaves a stale `daemon` lockfile that makes the next
             # daemon startup refuse to start ("Daemon already running (lockfile detected)").
             # If nothing is actually answering RPC, clear it so the daemon can relaunch.
-            lock = os.path.join(d.datadir, "daemon")
+            lock = os.path.join(self._chain_dir(d), "daemon")
             if os.path.exists(lock) and not self.daemon_alive(ticker):
                 try:
                     os.remove(lock)
@@ -1639,6 +1650,8 @@ class Orchestrator:
             # default every coin is online — server is the DAEMON_DEFAULT sentinel or an
             # explicit host, both truthy, so only an explicit None gets --offline.
             cmd = list(d.cmd)
+            if self.chain != "mainnet":
+                cmd.append(f"--{self.chain}")
             if not d.server:
                 cmd.append("--offline")
             cmd.append("daemon")
@@ -3332,7 +3345,7 @@ class Orchestrator:
         does not control the displayed addresses. Compare the loaded wallet's first
         address to the one this mnemonic derives; on mismatch fail loudly."""
         expected = provisioning.provision_for_daemon(
-            ticker, mnemonic, passphrase, coins=self.coins)["receive_0"]
+            ticker, mnemonic, passphrase, net=self.chain, coins=self.coins)["receive_0"]
         actual = self.first_address(ticker)
         if actual and actual != expected:
             # The wrong-seed wallet got loaded (we needed it loaded to read its address);

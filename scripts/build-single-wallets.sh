@@ -72,9 +72,15 @@ case "$PLATFORM" in
     wheel)   build_local wheel ;;
     macos)   build_local macos ;;     # native; run on a Mac
     all)
+        # macos is native-only: include it only when this host can actually build it,
+        # instead of guaranteed-aborting the run's final leg on Linux.
         build_local appimage
         build_local windows
-        build_local macos
+        if [ "$(uname -s 2>/dev/null)" = "Darwin" ]; then
+            build_local macos
+        else
+            echo "skipping macos (native macOS build; run this script on a Mac)" >&2
+        fi
         ;;
 esac
 

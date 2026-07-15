@@ -27,7 +27,8 @@ Choose at least one:
   -all                             all six standalone wallets
   -multi                           the unified one-seed multiwallet
 
-Targets (optional; omit to build for the machine you're on):
+Targets (optional; omit to use this machine's defaults — Linux amd64 with Docker:
+linux + windows; macOS: macos):
   --linux      Linux AppImage     (amd64 Docker host)
   --windows    Windows .exe       (amd64 Docker host)
   --macos      macOS .dmg/.app    (on a Mac)
@@ -39,7 +40,10 @@ Options:
   -h, --help   show this help
 ```
 
-Linux and Windows build in an amd64 Docker container; the macOS app builds natively on a Mac.
+Standalone Linux/Windows wallets and the Windows multiwallet build in amd64 Docker containers;
+the Linux multiwallet builds natively (needs `python3-venv`, Node.js + npm, and a C compiler —
+on Ubuntu/Debian: `sudo apt install python3-venv nodejs npm build-essential`); the macOS app
+builds natively on a Mac.
 `--jobs` only parallelises standalone Linux/Windows builds (multiwallet, macOS, and wheel stay serial
 because they share packaging state).
 
@@ -54,7 +58,7 @@ Homebrew packages are missing, instead of automatically installing them with
 `brew install`.
 
 ```bash
-./build-electrum.sh -blc                               # Blakecoin, for this machine's OS
+./build-electrum.sh -blc                               # Blakecoin, this machine's default targets
 ./build-electrum.sh -blc -pho --linux                  # BLC + PHO, Linux AppImage
 ./build-electrum.sh -all --linux --windows             # all six standalone, Linux + Windows
 ./build-electrum.sh -all --linux --windows --jobs 3    # ... three wallets at a time
@@ -74,14 +78,14 @@ contrib/build-wine/build-base.sh                                            # pr
 
 Each coin's 25.2 repo also ships a per-coin **`build-electrum.sh <linux|windows|macos|wheel|all>`** that
 delegates here (canonical copy in `contrib/coin-repo/`, distributed by `scripts/sync-build-electrum.sh`).
-The OS is chosen by flag, not auto-detected: linux/windows build in an **amd64** container, so any amd64
-Docker host (Linux, Windows, or an Intel Mac) builds either; only the macOS app needs a Mac.
+The OS is chosen by flag, not auto-detected: linux/windows build in an **amd64** container on a
+**Linux** Docker host (the build scripts use GNU coreutils); only the macOS app needs a Mac.
 
 **Build environments:** Linux AppImage in a glibc-portable Debian-bullseye container
 (`contrib/build-linux/appimage`); Windows `.exe` via the prebuilt `sidgrip/electrum-wine-base`
 (`contrib/build-wine`) for standalone wallets and `sidgrip/electrium-multiwallet-wine-builder:25.2`
 for the multiwallet; macOS `.dmg`/`.app` natively on a Mac (`contrib/osx/make_osx.sh`). Artifacts land
-in `outputs/<COIN>/<os>/`, named `Electrium-<COIN>-<version>`, and `outputs/multiwallet/<os>/`.
+in `outputs/<COIN>/<os>/`, named `Electrum-<COIN>-<version>`, and `outputs/multiwallet/<os>/`.
 Server deploy: see `server/README.md`.
 
 
@@ -164,9 +168,14 @@ The engine is mostly pure Python, but a few pieces are not. On Debian/Ubuntu a
 minimal set is:
 
 ```
-$ sudo apt-get install libsecp256k1-dev python3-cryptography
-$ ELECTRUM_ECC_DONT_COMPILE=1 python3 -m pip install --user ".[crypto]"
+$ sudo apt-get install libsecp256k1-dev python3-cryptography python3-venv
+$ python3 -m venv .venv && . .venv/bin/activate
+$ ELECTRUM_ECC_DONT_COMPILE=1 pip install ".[crypto]"
 ```
+
+(Recent Debian/Ubuntu mark the system Python "externally managed" — PEP 668 — so
+install into a virtualenv as shown; `pip --user` against the system interpreter
+is rejected there.)
 
 - **libsecp256k1** — elliptic-curve operations. By default it compiles locally as
   part of `electrum-ecc`; set `ELECTRUM_ECC_DONT_COMPILE=1` to use a system
@@ -179,7 +188,8 @@ $ ELECTRUM_ECC_DONT_COMPILE=1 python3 -m pip install --user ".[crypto]"
 
 ```
 $ git submodule update --init
-$ python3 -m pip install --user -e .
+$ python3 -m venv .venv && . .venv/bin/activate
+$ pip install -e .
 $ ./run_electrum
 ```
 

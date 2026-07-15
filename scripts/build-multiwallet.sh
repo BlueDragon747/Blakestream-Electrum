@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Build the unified multiwallet desktop app (ONE BIP39 seed -> all 6 coins) as a
-# self-contained platform-native desktop package. Implements the runbook in
-# UNIFIED-SOURCE-OF-TRUTH.md §10.
+# self-contained platform-native desktop package.
 #
 #   build-multiwallet.sh [linux|windows|macos]
 #
@@ -61,7 +60,12 @@ if [ "$TARGET" = "windows" ] && [ "$HOST_FAMILY" = "linux" ]; then
 fi
 
 if [ "$TARGET" != "$HOST_FAMILY" ]; then
-    echo "target $TARGET must be built on $TARGET (current host is $HOST_FAMILY)" >&2
+    if [ "$TARGET" = "windows" ]; then
+        echo "the windows multiwallet is cross-built in Docker from a LINUX host" >&2
+        echo "(scripts/build-multiwallet-windows-docker.sh); current host is $HOST_FAMILY" >&2
+    else
+        echo "target $TARGET must be built on $TARGET (current host is $HOST_FAMILY)" >&2
+    fi
     exit 2
 fi
 
@@ -69,6 +73,25 @@ if [ "$TARGET" = "macos" ]; then
     # Source so PATH/npm/Electron cache exports apply to this build process.
     . "$REPO_ROOT/scripts/bootstrap-macos-build-env.sh"
 fi
+
+# Fail fast with one clear message instead of deep in the pipeline: the linux (and
+# macOS-after-bootstrap) multiwallet build runs NATIVELY on this host and needs
+# python3+venv, Node/npm (Electron packaging), and a C compiler (native modules).
+preflight_native_tools() {
+    local missing=()
+    command -v python3 >/dev/null 2>&1 || missing+=("python3")
+    python3 -m venv --help >/dev/null 2>&1 || missing+=("python3-venv")
+    command -v node >/dev/null 2>&1 || missing+=("nodejs")
+    command -v npm  >/dev/null 2>&1 || missing+=("npm")
+    command -v cc >/dev/null 2>&1 || command -v gcc >/dev/null 2>&1 || command -v clang >/dev/null 2>&1 \
+        || missing+=("a C compiler (gcc/clang)")
+    if [ "${#missing[@]}" -gt 0 ]; then
+        echo "missing build tools for the native $TARGET multiwallet build: ${missing[*]}" >&2
+        echo "on Ubuntu/Debian: sudo apt install python3-venv nodejs npm build-essential" >&2
+        exit 2
+    fi
+}
+preflight_native_tools
 
 venv_python_path() {
     case "$HOST_FAMILY" in
@@ -196,7 +219,7 @@ build_daemons() {
 
 # 3. the supervisor binary (electrum-backend = python -m unified.launcher).
 #    PYTHONPATH=<repo> is REQUIRED so collect-submodules('unified') bundles the
-#    live package, not stale/empty code (see SoT §10 footgun).
+#    live package, not stale/empty code picked up from an installed copy.
 build_supervisor() {
     local out="$BUILD_ROOT/supervisor-out"
     rm -rf "$out"

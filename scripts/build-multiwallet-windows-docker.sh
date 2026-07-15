@@ -7,6 +7,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMAGE="${ELECTRIUM_MULTI_WINE_IMAGE:-sidgrip/electrium-multiwallet-wine-builder:25.2}"
+WINE_BASE_IMAGE="${ELECTRUM_WINE_BASE_IMAGE:-sidgrip/electrum-wine-base:25.2}"
 PUSH_IMAGE="${PUSH_IMAGE:-0}"
 INSIDE=0
 
@@ -18,6 +19,7 @@ Environment:
   BUILD_ROOT                  scratch dir inside the repo mount (default: .build-multi/windows)
   COINS                       space-separated tickers (default: all six)
   ELECTRIUM_MULTI_WINE_IMAGE  docker image tag (default: $IMAGE)
+  ELECTRUM_WINE_BASE_IMAGE    base image to build FROM (default: $WINE_BASE_IMAGE)
 EOF
 }
 
@@ -45,7 +47,8 @@ if [ "$INSIDE" -eq 0 ]; then
     tmp="$(mktemp -d)"
     trap 'rm -rf "$tmp"' EXIT
     cat > "$tmp/Dockerfile" <<'DOCKER'
-FROM sidgrip/electrum-wine-base:25.2
+ARG WINE_BASE=sidgrip/electrum-wine-base:25.2
+FROM ${WINE_BASE}
 USER root
 ENV DEBIAN_FRONTEND=noninteractive
 ARG NODE_VERSION=22.23.0
@@ -69,16 +72,24 @@ WORKDIR /opt/wine64/drive_c/electrum
 USER $UID
 DOCKER
     echo "== building/pulling Windows multiwallet builder image: $IMAGE =="
-    docker build --build-arg UID="$(id -u)" -t "$IMAGE" "$tmp"
+    docker build --build-arg WINE_BASE="$WINE_BASE_IMAGE" --build-arg UID="$(id -u)" -t "$IMAGE" "$tmp"
     if [ "$PUSH_IMAGE" = "1" ]; then
         docker push "$IMAGE"
     fi
 
     echo "== running Windows multiwallet build in Docker =="
+    # A caller-supplied BUILD_ROOT is a HOST path: bind-mount it under the wine
+    # drive so it exists (and is writable) inside the container too.
+    build_root_args=(-e BUILD_ROOT="/opt/wine64/drive_c/electrum/.build-multi/windows")
+    if [ -n "${BUILD_ROOT:-}" ]; then
+        mkdir -p "$BUILD_ROOT"
+        build_root_args=(-v "$BUILD_ROOT:/opt/wine64/drive_c/electrum-build-root"
+                         -e BUILD_ROOT="/opt/wine64/drive_c/electrum-build-root")
+    fi
     docker run --rm \
         -v "$REPO_ROOT:/opt/wine64/drive_c/electrum" \
         -w /opt/wine64/drive_c/electrum \
-        -e BUILD_ROOT="${BUILD_ROOT:-/opt/wine64/drive_c/electrum/.build-multi/windows}" \
+        "${build_root_args[@]}" \
         -e COINS="${COINS:-BLC BBTC ELT LIT PHO UMO}" \
         "$IMAGE" \
         bash scripts/build-multiwallet-windows-docker.sh --inside

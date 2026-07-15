@@ -111,7 +111,11 @@ collect() {  # <glob-dir> <pattern> <artifact-subdir> [-R]
     local found=0 f
     for f in "$dir"/$pat; do
         found=1
-        if [[ "$recurse" == "-R" ]]; then cp -Rf "$f" "$out/$(release_name "$f")";
+        if [[ "$recurse" == "-R" ]]; then
+            # Replace, never merge: cp -R into an existing dir (e.g. a .app bundle
+            # from a previous run) would nest the new bundle inside the old one.
+            rm -rf "${out:?}/$(release_name "$f")"
+            cp -Rf "$f" "$out/$(release_name "$f")"
         else cp -f "$f" "$out/$(release_name "$f")"; fi
     done
     shopt -u nullglob
@@ -254,9 +258,22 @@ PY
 run_target() {
     local t="$1"
     # mkdir-based lock — portable (macOS has no flock). Atomic create = the lock.
+    # The holder's PID is recorded so a lock orphaned by SIGKILL/power loss (the
+    # EXIT trap never ran) can be reclaimed instead of blocking builds forever.
     local lock="$LOCK_DIR/$COIN-$t.lockd"
-    mkdir "$lock" 2>/dev/null || { echo "$COIN/$t already building (lock $lock)" >&2; exit 1; }
-    trap 'rmdir "'"$lock"'" 2>/dev/null || true' EXIT
+    if ! mkdir "$lock" 2>/dev/null; then
+        local holder
+        holder="$(cat "$lock/pid" 2>/dev/null || true)"
+        if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+            echo "$COIN/$t already building (lock $lock, pid $holder)" >&2
+            exit 1
+        fi
+        echo "reclaiming stale build lock $lock (holder ${holder:-unknown} is gone)" >&2
+        rm -rf "$lock"
+        mkdir "$lock" 2>/dev/null || { echo "$COIN/$t already building (lock $lock)" >&2; exit 1; }
+    fi
+    echo $$ > "$lock/pid"
+    trap 'rm -rf "'"$lock"'" 2>/dev/null || true' EXIT
     echo "== building $COIN / $t =="
     case "$t" in
         wheel)    build_wheel ;;
@@ -264,7 +281,7 @@ run_target() {
         windows)  build_windows ;;
         macos)    build_macos ;;
     esac
-    rmdir "$lock" 2>/dev/null || true
+    rm -rf "$lock" 2>/dev/null || true
     trap - EXIT
 }
 

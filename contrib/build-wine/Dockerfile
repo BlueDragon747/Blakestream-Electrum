@@ -4,7 +4,10 @@
 # and reproducible on any machine (the base auto-pulls from Docker Hub).
 #
 # Build/refresh the base:  contrib/build-wine/build-base.sh   (full recipe: Dockerfile.base)
-FROM sidgrip/electrum-wine-base:25.2
+# WINE_BASE is a build-arg (see build.sh / ELECTRUM_WINE_BASE_IMAGE) so the base image
+# is a variable, not a hardcoded reference.
+ARG WINE_BASE=sidgrip/electrum-wine-base:25.2
+FROM ${WINE_BASE}
 
 # create new user to avoid using root; but with sudo access and no password for convenience.
 ARG UID=1000

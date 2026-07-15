@@ -45,8 +45,14 @@ def copy_ignore(_dir: str, names: list[str]) -> set[str]:
     ignored = set()
     parts = Path(_dir).parts
     in_desktop_root = len(parts) >= 2 and parts[-2:] == ("unified", "desktop")
+    # contrib/{secp256k1,zbar,libusb} are gitignored dependency clones left by earlier
+    # builds; copying them (with .git stripped) breaks the dep builds' pinned
+    # `git checkout`, so a dirty repo must never leak them into a fresh workspace.
+    in_contrib = len(parts) >= 1 and parts[-1] == "contrib"
     for name in names:
         if name in COPY_IGNORE_NAMES or name.startswith(".venv"):
+            ignored.add(name)
+        elif in_contrib and name in {"secp256k1", "zbar", "libusb"}:
             ignored.add(name)
         elif in_desktop_root and name in {"backend", "release"}:
             ignored.add(name)
@@ -116,13 +122,26 @@ def ensure_required_submodules(repo_root: Path) -> None:
     lock_dir.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + 600
     have_lock = False
+    waited = 0
     while not have_lock:
         try:
             lock_dir.mkdir()
             have_lock = True
         except FileExistsError:
+            # A lock left by a killed run never goes away on its own: reclaim it once it
+            # is older than the whole timeout window instead of waiting forever.
+            try:
+                if time.time() - lock_dir.stat().st_mtime > 600:
+                    print(f"reclaiming stale submodule lock: {lock_dir}")
+                    os.rmdir(lock_dir)
+                    continue
+            except OSError:
+                pass  # raced with the holder finishing; retry the mkdir
             if time.monotonic() > deadline:
                 raise TimeoutError(f"timed out waiting for submodule lock: {lock_dir}")
+            if waited % 30 == 0:
+                print(f"waiting for concurrent submodule init ({lock_dir}) ...")
+            waited += 1
             time.sleep(1)
 
     try:

@@ -315,6 +315,16 @@ function installDesktopIntegration() {
     const opts = { stdio: 'ignore', detached: true }
     try { spawn('update-desktop-database', [appsDir], opts).on('error', () => {}).unref() } catch { /* not installed */ }
     try { spawn('gtk-update-icon-cache', ['-t', '-f', iconsRoot], opts).on('error', () => {}).unref() } catch { /* not installed */ }
+
+    // Also brand the .AppImage FILE itself: Nautilus and the Ubuntu desktop (Desktop
+    // Icons NG) honor gio metadata::custom-icon for regular files, replacing the
+    // generic gear on the file's own icon. Idempotent; survives same-fs moves.
+    if (installedIcon) {
+      try {
+        spawn('gio', ['set', process.env.APPIMAGE, 'metadata::custom-icon', `file://${installedIcon}`], opts)
+          .on('error', () => {}).unref()
+      } catch { /* gio not installed */ }
+    }
   } catch { /* best-effort desktop integration */ }
 }
 
