@@ -57,7 +57,11 @@ def load_coins(path: Optional[str] = None) -> Dict[str, dict]:
 
 
 def _hrp(coin: dict, net: str) -> str:
-    return coin["segwit_hrp"] if net == "mainnet" else coin["testnet_segwit_hrp"]
+    if net == "mainnet":
+        return coin["segwit_hrp"]
+    if net == "regtest":
+        return coin.get("regtest_segwit_hrp") or coin["testnet_segwit_hrp"]
+    return coin["testnet_segwit_hrp"]
 
 
 def _wif_prefix(coin: dict, net: str) -> int:

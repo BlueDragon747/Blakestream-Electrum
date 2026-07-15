@@ -6,6 +6,12 @@
 
 set -e
 
+# GNU coreutils (readlink -e, stat -c) + the amd64 wine builder image: Linux hosts only.
+if [ "$(uname -s 2>/dev/null)" != "Linux" ] ; then
+    echo "the windows (wine) build must run on a Linux Docker host" >&2
+    exit 1
+fi
+
 PROJECT_ROOT="$(dirname "$(readlink -e "$0")")/../.."
 PROJECT_ROOT_OR_FRESHCLONE_ROOT="$PROJECT_ROOT"
 CONTRIB="$PROJECT_ROOT/contrib"
@@ -19,11 +25,13 @@ rm -rf "$CONTRIB_WINE"/dist/*
 
 DOCKER_IMAGE="${ELECTRUM_WINE_IMAGE_NAME:-electrum-wine-builder-img}"
 DOCKER_CONTAINER="${ELECTRUM_WINE_CONTAINER_NAME:-electrum-wine-builder-cont}"
+# Base image as a variable (default = the published image) so it isn't hardcoded.
+WINE_BASE_IMAGE="${ELECTRUM_WINE_BASE_IMAGE:-sidgrip/electrum-wine-base:25.2}"
 
-DOCKER_BUILD_FLAGS=""
+DOCKER_BUILD_FLAGS="--build-arg WINE_BASE=$WINE_BASE_IMAGE"
 if [ ! -z "$ELECBUILD_NOCACHE" ] ; then
     info "ELECBUILD_NOCACHE is set. forcing rebuild of docker image."
-    DOCKER_BUILD_FLAGS="--pull --no-cache"
+    DOCKER_BUILD_FLAGS="$DOCKER_BUILD_FLAGS --pull --no-cache"
 fi
 
 if [ -z "$ELECBUILD_COMMIT" ] ; then  # local dev build

@@ -29,6 +29,19 @@ const BACKEND_PORT = 57100
 // Disable HW acceleration up front to silence that and run more reliably.
 app.disableHardwareAcceleration()
 
+// Stable Linux window identity: force the X11 WM_CLASS / Wayland app_id so the running
+// window links to the desktop entry we install on launch (installDesktopIntegration),
+// which is what makes the taskbar/dash show our icon instead of the generic gear. Must be
+// set before the app is ready. NOTE: this only sets the window class, not app.getName(),
+// so the userData dir (~/.config/blakestream-electrum) is unchanged.
+// Use the app name (= package "name", Electron's default Wayland app_id and electron-builder's
+// icon/executable base) so the .desktop basename matches the Wayland app_id AND --class sets the
+// same X11 WM_CLASS — covering both display servers.
+const LINUX_WM_CLASS = 'blakestream-electrum'
+if (process.platform === 'linux') {
+  app.commandLine.appendSwitch('class', LINUX_WM_CLASS)
+}
+
 // Per-launch bearer token. It stays in THIS process only; the renderer reaches the
 // backend through the electrum:api IPC handler below, which attaches the token. The
 // token is never put on a command line or exposed to the renderer.
@@ -243,6 +256,78 @@ function killBackend() {
   backend = null
 }
 
+// Desktop integration (Linux AppImage only): an AppImage isn't "installed", so the desktop
+// environment has no .desktop entry to map our window to and falls back to a generic icon.
+// Mirror the well-known AppRun trick — on launch, drop a launcher + icon into the user's XDG
+// dirs with StartupWMClass matching our window (LINUX_WM_CLASS), so the taskbar/dash shows
+// our icon. Idempotent (rewritten each launch) and strictly best-effort: any failure here
+// must never stop the wallet from starting.
+function installDesktopIntegration() {
+  if (process.platform !== 'linux' || !process.env.APPIMAGE) return
+  try {
+    const fs = require('fs')
+    const os = require('os')
+    const dataHome = process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share')
+    const appsDir = path.join(dataHome, 'applications')
+    const iconsRoot = path.join(dataHome, 'icons', 'hicolor')
+
+    // Install the icon into the hicolor theme. Prefer the multi-size icons baked into the
+    // mounted AppDir (crisp at every size); fall back to the single packaged icon.png.
+    let installedIcon = null
+    const appDir = process.env.APPDIR
+    for (const size of ['512x512', '256x256', '128x128', '96x96', '64x64', '48x48', '32x32', '24x24', '16x16']) {
+      const srcDir = appDir ? path.join(appDir, 'usr', 'share', 'icons', 'hicolor', size, 'apps') : null
+      if (!srcDir || !fs.existsSync(srcDir)) continue
+      const png = fs.readdirSync(srcDir).find((f) => f.endsWith('.png'))
+      if (!png) continue
+      const dstDir = path.join(iconsRoot, size, 'apps')
+      fs.mkdirSync(dstDir, { recursive: true })
+      const dst = path.join(dstDir, `${LINUX_WM_CLASS}.png`)
+      fs.copyFileSync(path.join(srcDir, png), dst)
+      if (size === '256x256' || !installedIcon) installedIcon = dst
+    }
+    if (!installedIcon && fs.existsSync(ICON_PATH)) {
+      const dstDir = path.join(iconsRoot, '256x256', 'apps')
+      fs.mkdirSync(dstDir, { recursive: true })
+      installedIcon = path.join(dstDir, `${LINUX_WM_CLASS}.png`)
+      fs.copyFileSync(ICON_PATH, installedIcon)
+    }
+
+    // Write the launcher. Exec is quoted because our AppImage filename contains spaces.
+    fs.mkdirSync(appsDir, { recursive: true })
+    const entry = [
+      '[Desktop Entry]',
+      'Type=Application',
+      'Version=1.0',
+      'Name=Blakestream Electrum Wallet',
+      'Comment=Blakestream multiwallet — one seed, six coins',
+      `Exec="${process.env.APPIMAGE}" %U`,
+      `Icon=${installedIcon || LINUX_WM_CLASS}`,
+      'Categories=Network;Finance;',
+      'Terminal=false',
+      'StartupNotify=true',
+      `StartupWMClass=${LINUX_WM_CLASS}`,
+      '',
+    ].join('\n')
+    fs.writeFileSync(path.join(appsDir, `${LINUX_WM_CLASS}.desktop`), entry)
+
+    // Refresh the desktop + icon caches so the association takes effect (best-effort).
+    const opts = { stdio: 'ignore', detached: true }
+    try { spawn('update-desktop-database', [appsDir], opts).on('error', () => {}).unref() } catch { /* not installed */ }
+    try { spawn('gtk-update-icon-cache', ['-t', '-f', iconsRoot], opts).on('error', () => {}).unref() } catch { /* not installed */ }
+
+    // Also brand the .AppImage FILE itself: Nautilus and the Ubuntu desktop (Desktop
+    // Icons NG) honor gio metadata::custom-icon for regular files, replacing the
+    // generic gear on the file's own icon. Idempotent; survives same-fs moves.
+    if (installedIcon) {
+      try {
+        spawn('gio', ['set', process.env.APPIMAGE, 'metadata::custom-icon', `file://${installedIcon}`], opts)
+          .on('error', () => {}).unref()
+      } catch { /* gio not installed */ }
+    }
+  } catch { /* best-effort desktop integration */ }
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -250,7 +335,7 @@ function createWindow() {
     minWidth: 960,
     minHeight: 640,
     backgroundColor: '#1a1d21',
-    title: 'Blakestream Wallet',
+    title: 'Blakestream Electrum Wallet',
     icon: ICON_PATH,
     autoHideMenuBar: true,
     webPreferences: {
@@ -313,10 +398,10 @@ function createTray() {
     // Linux tray hosts (AppIndicator) expect a small icon; downscale so it isn't clipped/oversized.
     if (process.platform === 'linux') img = img.resize({ width: 22, height: 22 })
     tray = new Tray(img)
-    tray.setToolTip('Blakestream Wallet')
+    tray.setToolTip('Blakestream Electrum Wallet')
     tray.setContextMenu(
       Menu.buildFromTemplate([
-        { label: 'Show Blakestream Wallet', click: showMainWindow },
+        { label: 'Show Blakestream Electrum Wallet', click: showMainWindow },
         { type: 'separator' },
         { label: 'Quit', click: () => app.quit() },
       ]),
@@ -344,6 +429,7 @@ if (!HAS_SINGLE_INSTANCE_LOCK) {
 
 app.whenReady().then(() => {
   if (!HAS_SINGLE_INSTANCE_LOCK) return   // second instance: do not start a backend
+  installDesktopIntegration()   // Linux AppImage: register launcher+icon so the taskbar shows our icon
   startBackend()
   createWindow()
   createTray()

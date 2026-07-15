@@ -1,7 +1,7 @@
 {
   "name": "blakestream-electrum",
   "version": "0.25.2",
-  "description": "Blakestream Wallet - multiwallet desktop dashboard for the Blakestream 6-coin family",
+  "description": "Blakestream Electrum Wallet - multiwallet desktop dashboard for the Blakestream 6-coin family",
   "private": true,
   "author": "Blakestream",
   "license": "MIT",
@@ -33,7 +33,7 @@
   },
   "build": {
     "appId": "com.blakestream.electrum",
-    "productName": "Blakestream Wallet",
+    "productName": "Blakestream Electrum Wallet",
     "files": [
       "dist/**",
       "electron/**"
